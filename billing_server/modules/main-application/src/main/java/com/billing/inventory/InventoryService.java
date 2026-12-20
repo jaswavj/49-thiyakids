@@ -332,8 +332,7 @@ public class InventoryService {
             double convertedCost = convertionCalc > 1 ? cost / convertionCalc : cost;
             double convertedMrp = convertionCalc > 1 ? mrp / convertionCalc : mrp;
             jdbcTemplate.update("UPDATE prod_product SET gst=? WHERE id = ?", tax, productId);
-            jdbcTemplate.update("UPDATE prod_batch SET stock = stock + ?, cost = ?, mrp = ? WHERE product_id = ?",
-                    stock, convertedCost, convertedMrp, productId);
+            long batchId = applyPurchaseBatch(productId, stock, convertedCost, convertedMrp, uid);
 
             Integer totId = jdbcTemplate.query(
                     "SELECT id FROM prod_stock_totals WHERE prods_id = ?",
@@ -348,7 +347,7 @@ public class InventoryService {
             if (stockNow == null) stockNow = BigDecimal.ZERO;
             jdbcTemplate.update(
                     "INSERT INTO prod_lifecycle(batch_id,product_id,stock_in,stock_now,is_zero_stock_bill,notes,uid,stock_type,DATE,TIME) VALUES(?,?,?,?,?,?,?,?,NOW(),NOW())",
-                    1, productId, stock, stock.add(stockNow), 2, "While Stock Added Through Purchase Entry", uid, 2
+                    batchId, productId, stock, stock.add(stockNow), 2, "While Stock Added Through Purchase Entry", uid, 2
             );
             if (totId == null || totId == 0) {
                 jdbcTemplate.update("INSERT INTO prod_stock_totals(prods_id,stock,userlog) VALUES(?,?,?)",
@@ -712,13 +711,73 @@ public class InventoryService {
         return ids.get(0);
     }
 
+    private long applyPurchaseBatch(long productId, BigDecimal stock, double convertedCost, double convertedMrp, Long uid) {
+        List<Map<String, Object>> batches = jdbcTemplate.queryForList(
+                "SELECT id, name, mrp, disc_type, discount, commission FROM prod_batch WHERE product_id = ? ORDER BY id DESC",
+                productId
+        );
+        for (Map<String, Object> batch : batches) {
+            if (sameMoney(toDouble(batch.get("mrp")), convertedMrp)) {
+                long batchId = ((Number) batch.get("id")).longValue();
+                jdbcTemplate.update(
+                        "UPDATE prod_batch SET stock = stock + ?, cost = ?, added_stock = added_stock + ? WHERE id = ?",
+                        stock, convertedCost, stock, batchId
+                );
+                return batchId;
+            }
+        }
+        Map<String, Object> latest = batches.isEmpty() ? null : batches.get(0);
+        String name = latest == null || latest.get("name") == null ? "Z0" : String.valueOf(latest.get("name"));
+        int discType = latest == null ? 0 : toInt(latest.get("disc_type"));
+        double discount = latest == null ? 0 : toDouble(latest.get("discount"));
+        double commission = latest == null ? 0 : toDouble(latest.get("commission"));
+        return insertProductBatch(productId, name, convertedCost, convertedMrp, stock, discType, discount, commission, uid);
+    }
+
+    private long insertProductBatch(long productId, String name, double cost, double mrp, BigDecimal stock,
+                                    int discType, double discount, double commission, Long uid) {
+        KeyHolder keys = new GeneratedKeyHolder();
+        jdbcTemplate.update(con -> {
+            PreparedStatement ps = con.prepareStatement(
+                    "INSERT INTO prod_batch (NAME, product_id, cost, mrp, stock, disc_type, discount, DATE, TIME, added_stock, uid, commission) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), NOW(), ?, ?, ?)",
+                    Statement.RETURN_GENERATED_KEYS
+            );
+            ps.setString(1, name);
+            ps.setLong(2, productId);
+            ps.setDouble(3, cost);
+            ps.setDouble(4, mrp);
+            ps.setBigDecimal(5, stock);
+            ps.setInt(6, discType);
+            ps.setDouble(7, discount);
+            ps.setBigDecimal(8, stock);
+            ps.setLong(9, uid == null ? 0 : uid);
+            ps.setDouble(10, commission);
+            return ps;
+        }, keys);
+        return requireGeneratedId(keys);
+    }
+
     private String productSql(String where) {
         return "SELECT a.id, a.name, COALESCE(a.code,'') AS code, b.name AS catName, c.name AS brandName, d.cost, d.mrp, d.id AS batchId, " +
                 "COALESCE(u.name,'') AS unitName, COALESCE(u.convertion_unit,'') AS convertion_unit, " +
                 "COALESCE(u.convertion_calculation,1) AS convertion_calculation, COALESCE(a.gst,0) AS gst " +
                 "FROM prod_product a JOIN prod_category b ON a.category_id=b.id JOIN prod_brands c ON a.brand_id=c.id " +
-                "JOIN prod_batch d ON a.id=d.product_id LEFT JOIN prod_units u ON u.id=a.unit_id WHERE " + where +
+                "JOIN prod_batch d ON a.id=d.product_id AND d.id = (SELECT MAX(id) FROM prod_batch WHERE product_id = a.id) " +
+                "LEFT JOIN prod_units u ON u.id=a.unit_id WHERE " + where +
                 BranchScope.and("a") + BranchScope.and("b") + BranchScope.and("c");
+    }
+
+    private boolean sameMoney(double a, double b) {
+        return Math.round(a * 1000.0) == Math.round(b * 1000.0);
+    }
+
+    private double toDouble(Object value) {
+        return value == null ? 0 : ((Number) value).doubleValue();
+    }
+
+    private int toInt(Object value) {
+        return value == null ? 0 : ((Number) value).intValue();
     }
 
     private PurchaseProductData mapProduct(java.sql.ResultSet rs, int i) throws java.sql.SQLException {

@@ -13,4 +13,5 @@ public class MasterLookupsData {
     private List<ProductOptionData> products;
     private Integer isTax;
     private Integer isEnableCommission;
+    private String nextProductCode;
 }

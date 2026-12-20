@@ -74,6 +74,7 @@ public class MasterService {
         data.setBrands(brandsAll());
         data.setUnits(activeUnits());
         data.setProducts(productOptions());
+        data.setNextProductCode(nextProductCode());
         try {
             var company = adminService.company();
             data.setIsTax(company.getIsTax() != null && company.getIsTax() == 1 ? 1 : 0);
@@ -297,12 +298,13 @@ public class MasterService {
             "SELECT a.id, a.name, a.code, b.name AS category_name, c.name AS brand_name, d.mrp, " +
                     "CASE WHEN d.disc_type = 1 THEN CONCAT(CAST(d.discount AS UNSIGNED), ' RS') " +
                     "WHEN d.disc_type = 2 THEN CONCAT(CAST(d.discount AS UNSIGNED), ' %') ELSE 'No Discount' END AS discount_display, " +
-                    "d.stock, d.added_stock, d.cost, d.disc_type, d.discount, a.gst, a.unit_id, a.hsn, e.name AS unit_name, d.commission, " +
+                    "(SELECT COALESCE(SUM(s.stock),0) FROM prod_batch s WHERE s.product_id = a.id) AS stock, " +
+                    "d.added_stock, d.cost, d.disc_type, d.discount, a.gst, a.unit_id, a.hsn, e.name AS unit_name, d.commission, " +
                     "a.category_id, a.brand_id " +
                     "FROM prod_product a " +
                     "JOIN prod_category b ON a.category_id = b.id " +
                     "JOIN prod_brands c ON a.brand_id = c.id " +
-                    "JOIN prod_batch d ON a.id = d.product_id " +
+                    "JOIN prod_batch d ON a.id = d.product_id AND d.id = (SELECT MAX(id) FROM prod_batch WHERE product_id = a.id) " +
                     "LEFT JOIN prod_units e ON a.unit_id = e.id " +
                     "WHERE a.is_active = 1 ";
 
@@ -316,7 +318,7 @@ public class MasterService {
             args.add(like);
             args.add(like);
         }
-        sql.append("ORDER BY CAST(SUBSTRING(a.code, 2) AS UNSIGNED)");
+        sql.append("ORDER BY CAST(REGEXP_REPLACE(IFNULL(a.code,''), '[^0-9]', '') AS UNSIGNED), a.id");
         return JdbcPageHelper.query(jdbcTemplate, sql.toString(), this::mapProductMaster, page, size, args.toArray());
     }
 
@@ -378,7 +380,7 @@ public class MasterService {
         if (request.getId() != null && request.getId() > 0) {
             BranchScope.requireOwned(jdbcTemplate, "prod_product", request.getId(), "Product not found");
         }
-        String code = request.getCode() == null || request.getCode().isBlank() ? "0" : request.getCode().trim();
+        String code = resolveProductCode(request.getId());
         double costValue = nz(request.getCost());
         double mrpValue = nz(request.getMrp());
         double commissionValue = nz(request.getCommission());
@@ -462,6 +464,36 @@ public class MasterService {
         }
     }
 
+    private static final String PRODUCT_CODE_PREFIX = "TKW";
+
+    public String nextProductCode() {
+        Integer max = jdbcTemplate.queryForObject(
+                "SELECT MAX(CAST(SUBSTRING(code, 4) AS UNSIGNED)) FROM prod_product "
+                        + "WHERE UPPER(IFNULL(code,'')) REGEXP '^TKW[0-9]+$' "
+                        + BranchScope.and(),
+                Integer.class
+        );
+        int n = (max == null ? 0 : max) + 1;
+        return PRODUCT_CODE_PREFIX + String.format("%03d", n);
+    }
+
+    private String resolveProductCode(Long productId) {
+        if (productId != null && productId > 0) {
+            List<String> existing = jdbcTemplate.query(
+                    "SELECT code FROM prod_product WHERE id = ?",
+                    (rs, i) -> rs.getString("code"),
+                    productId
+            );
+            if (!existing.isEmpty()) {
+                String trimmed = existing.get(0) == null ? "" : existing.get(0).trim();
+                if (!trimmed.isEmpty() && !"0".equals(trimmed)) {
+                    return trimmed;
+                }
+            }
+        }
+        return nextProductCode();
+    }
+
     @Transactional
     public void blockProduct(Long id) {
         BranchScope.requireOwned(jdbcTemplate, "prod_product", id, "Product not found");
@@ -470,13 +502,15 @@ public class MasterService {
 
     public PageResult<StockProductData> stockProducts(int page, int size, String q) {
         StringBuilder sql = new StringBuilder(
-                "SELECT a.id, a.name, a.code, b.name AS category_name, c.name AS brand_name, d.stock, d.id AS batch_id, " +
+                "SELECT a.id, a.name, a.code, b.name AS category_name, c.name AS brand_name, " +
+                        "(SELECT COALESCE(SUM(s.stock),0) FROM prod_batch s WHERE s.product_id = a.id) AS stock, " +
+                        "d.id AS batch_id, " +
                         "IFNULL(e.name, '') AS unit_name, IFNULL(e.convertion_unit, '') AS convertion_unit, " +
                         "IFNULL(e.convertion_calculation, 0) AS convertion_calculation " +
                         "FROM prod_product a " +
                         "JOIN prod_category b ON a.category_id = b.id " +
                         "JOIN prod_brands c ON a.brand_id = c.id " +
-                        "JOIN prod_batch d ON a.id = d.product_id " +
+                        "JOIN prod_batch d ON a.id = d.product_id AND d.id = (SELECT MAX(id) FROM prod_batch WHERE product_id = a.id) " +
                         "LEFT JOIN prod_units e ON a.unit_id = e.id " +
                         "WHERE a.is_active = 1 "
         );
@@ -665,7 +699,7 @@ public class MasterService {
                         "FROM prod_product p " +
                         "JOIN prod_category c ON p.category_id = c.id " +
                         "JOIN prod_brands br ON p.brand_id = br.id " +
-                        "JOIN prod_batch b ON b.product_id = p.id " +
+                        "JOIN prod_batch b ON b.product_id = p.id AND b.id = (SELECT MAX(id) FROM prod_batch WHERE product_id = p.id) " +
                         "WHERE p.is_active = 1 "
         );
         sql.append(BranchScope.and("p")).append(BranchScope.and("c")).append(BranchScope.and("br"));

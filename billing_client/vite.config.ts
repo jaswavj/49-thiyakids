@@ -3,6 +3,11 @@ import react from '@vitejs/plugin-react';
 
 const publicBase = (raw: string | undefined, fallback: string) => {
   let base = (raw || fallback).trim() || fallback;
+  // Keep relative bases (./) so production assets load next to index.html.
+  // Prefixing '/' turns './' into '/./', which Vite treats as domain-root '/assets/...'.
+  if (base === '.' || base === './' || base.startsWith('./')) {
+    return base.endsWith('/') ? base : `${base}/`;
+  }
   if (!base.startsWith('/')) base = `/${base}`;
   if (base !== '/' && !base.endsWith('/')) base = `${base}/`;
   return base;

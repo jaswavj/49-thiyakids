@@ -131,7 +131,7 @@ public class BillingReadService {
                         "b.id AS batch_id, a.unit_id, IFNULL(u.name,'') AS unit_name, IFNULL(b.commission,0) AS commission, " +
                         "IFNULL(u.convertion_unit,'') AS convertion_unit, IFNULL(s.total_stock, 0) AS total_stock " +
                         "FROM prod_product a " +
-                        "JOIN prod_batch b ON b.product_id = a.id AND b.id = (SELECT MIN(id) FROM prod_batch WHERE product_id = a.id) " +
+                        "JOIN prod_batch b ON b.product_id = a.id AND b.id = (SELECT MAX(id) FROM prod_batch WHERE product_id = a.id) " +
                         "LEFT JOIN prod_units u ON u.id = a.unit_id " +
                         "LEFT JOIN (SELECT product_id, SUM(stock) AS total_stock FROM prod_batch GROUP BY product_id) s ON s.product_id = a.id " +
                         "WHERE a.is_active = 1 " + BranchScope.and("a") + " ORDER BY a.name",
@@ -872,6 +872,7 @@ public class BillingReadService {
                 "b.id AS batch_id, a.unit_id, IFNULL(u.name,'') AS unit_name, IFNULL(b.commission,0) AS commission, " +
                 "IFNULL(u.convertion_unit,'') AS convertion_unit " +
                 "FROM prod_product a JOIN prod_batch b ON b.product_id = a.id " +
+                "AND b.id = (SELECT MAX(id) FROM prod_batch WHERE product_id = a.id) " +
                 "LEFT JOIN prod_units u ON u.id = a.unit_id WHERE " + where + BranchScope.and("a");
     }
 

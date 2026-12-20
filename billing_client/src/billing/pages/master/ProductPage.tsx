@@ -68,7 +68,7 @@ const NAMED_PAGE_SIZE = 10;
 
 const ProductPage: React.FC = () => {
   const heads = useHeadings();
-  const [lookups, setLookups] = useState<{ categories: Named[]; brands: Named[]; units: Unit[] }>({
+  const [lookups, setLookups] = useState<{ categories: Named[]; brands: Named[]; units: Unit[]; nextProductCode?: string }>({
     categories: [],
     brands: [],
     units: [],
@@ -93,17 +93,21 @@ const ProductPage: React.FC = () => {
   const [namedTotal, setNamedTotal] = useState(0);
   const [taxEnabled, setTaxEnabled] = useState(true);
   const [commissionEnabled, setCommissionEnabled] = useState(true);
+  const [nextCode, setNextCode] = useState('TKW001');
 
   const loadLookups = async () => {
     try {
       const lookup = masterData<any>(await masterApi.lookups());
+      const generatedCode = lookup.nextProductCode || 'TKW001';
       const nextLookups = {
         categories: lookup.categories || [],
         brands: lookup.brands || [],
         units: lookup.units || [],
+        nextProductCode: generatedCode,
       };
       setTaxEnabled(lookup.isTax !== 0);
       setCommissionEnabled(lookup.isEnableCommission !== 0);
+      setNextCode(generatedCode);
       setLookups(nextLookups);
       setForm((prev) => {
         if (prev.id || productOpen) return prev;
@@ -116,7 +120,7 @@ const ProductPage: React.FC = () => {
       return nextLookups;
     } catch (err) {
       toast.error(masterError(err, 'Could not load lookups'));
-      return lookups;
+      return { ...lookups, nextProductCode: nextCode };
     }
   };
 
@@ -183,8 +187,12 @@ const ProductPage: React.FC = () => {
     return <span className="mst-conv-hint">{text} / {convUnitName}</span>;
   };
 
-  const openAddProduct = () => {
-    setForm(blankForm(lookups));
+  const openAddProduct = async () => {
+    const latest = await loadLookups();
+    setForm({
+      ...blankForm(latest),
+      code: latest.nextProductCode || nextCode || 'TKW001',
+    });
     setOtherOpen(false);
     setProductOpen(true);
   };
@@ -370,6 +378,7 @@ const ProductPage: React.FC = () => {
         toast.success(form.id ? `${heads.head3} updated` : `${heads.head3} added`);
       }
       closeProduct();
+      await loadLookups();
       await refreshProducts();
     } catch (err) {
       toast.error(masterError(err, 'Save failed'));
@@ -521,7 +530,12 @@ const ProductPage: React.FC = () => {
               </div>
               <div className="mst-fg">
                 <label>{heads.head3} Code</label>
-                <input className="mst-inp" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+                <input
+                  className="mst-inp"
+                  value={form.code}
+                  readOnly
+                  title="Generated automatically"
+                />
               </div>
               {taxEnabled && (
               <div className="mst-fg">

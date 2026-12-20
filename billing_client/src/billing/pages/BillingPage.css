@@ -298,7 +298,11 @@
 
 .pos-table-lines th:nth-child(2),
 .pos-table-lines td:nth-child(2) {
-  width: 3.25rem;
+  width: 7.25rem;
+  max-width: 7.25rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pos-table-lines th:nth-child(3),
@@ -306,7 +310,9 @@
   width: 34%;
   font-size: 13.5px;
   font-weight: 650;
-  word-break: break-word;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pos-bottom {

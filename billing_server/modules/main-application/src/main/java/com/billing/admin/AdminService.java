@@ -551,7 +551,7 @@ public class AdminService {
         }
         long customerId = request.getCustomerId() == null ? 0 : request.getCustomerId();
         boolean isNew = false;
-        if (customerId > 1) {
+        if (customerId > 0) {
             List<Integer> same = jdbcTemplate.query(
                     "SELECT 1 FROM customers WHERE id = ? AND name = ? AND IFNULL(NULLIF(TRIM(phone_number), '-'), '') = ?",
                     (rs, i) -> 1,
@@ -561,9 +561,9 @@ public class AdminService {
                 customerId = 0;
             }
         }
-        if (customerId <= 1) {
+        if (customerId <= 0) {
             List<Long> existing = jdbcTemplate.query(
-                    "SELECT id FROM customers WHERE is_active = 1 AND id > 1 AND name = ? AND IFNULL(NULLIF(TRIM(phone_number), '-'), '') = ? ORDER BY id DESC LIMIT 1",
+                    "SELECT id FROM customers WHERE is_active = 1 AND id > 0 AND name = ? AND IFNULL(NULLIF(TRIM(phone_number), '-'), '') = ? ORDER BY id DESC LIMIT 1",
                     (rs, i) -> rs.getLong(1),
                     cusName, cusPhn
             );
@@ -576,7 +576,7 @@ public class AdminService {
         }
         int updated = jdbcTemplate.update(
                 "UPDATE prod_bill SET customerId = ?, cusName = ?, cusPhn = ? WHERE id = ? AND is_cancelled = 0 " +
-                        "AND (customerId IS NULL OR customerId <= 1)",
+                        "AND (customerId IS NULL OR customerId <= 0)",
                 customerId, cusName, cusPhn, request.getBillId()
         );
         if (updated == 0) {
@@ -632,7 +632,7 @@ public class AdminService {
         if (billId != fetchedBillId) {
             throw new RuntimeException("Bill / detail mismatch.");
         }
-        if (customerId <= 1) {
+        if (customerId <= 0) {
             throw new RuntimeException("Please assign the actual customer to this bill before exchange.");
         }
         double extraDisc = toD(b.get("extraDisc"));
@@ -766,7 +766,7 @@ public class AdminService {
         if (billId != fetchedBillId) {
             throw new RuntimeException("Bill / detail mismatch.");
         }
-        if (customerId <= 1) {
+        if (customerId <= 0) {
             throw new RuntimeException("Please assign the actual customer to this bill before return.");
         }
         Long batchId = latestBatch(prodId);

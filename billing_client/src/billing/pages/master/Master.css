@@ -88,7 +88,12 @@
 
 .prd-col-idx { width: 44px; }
 .prd-col-name { width: auto; }
-.prd-col-code { width: 72px; }
+.prd-col-code { width: 96px; }
+
+.mst-inp[readonly] {
+  background: color-mix(in srgb, var(--color-text) 6%, var(--color-bg-page));
+  cursor: default;
+}
 .prd-col-cat { width: 13%; }
 .prd-col-brand { width: 13%; }
 .prd-col-money { width: 88px; }
@@ -352,6 +357,46 @@
   display: flex;
   gap: 8px;
   grid-column: 1 / -1;
+}
+
+.ex-load-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  max-width: 480px;
+}
+
+.ex-load-row .mst-fg {
+  flex: 1;
+  min-width: 0;
+}
+
+.ex-load-row .mst-btn {
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.ex-items col.ex-idx { width: 48px; }
+.ex-items col.ex-name { width: auto; }
+.ex-items col.ex-qty { width: 72px; }
+.ex-items col.ex-money { width: 100px; }
+.ex-items col.ex-status { width: 110px; }
+.ex-items col.ex-act { width: 120px; }
+
+.ex-items th.num,
+.ex-items td.num {
+  text-align: right;
+}
+
+.ex-items td.act {
+  overflow: visible;
+  white-space: nowrap;
+}
+
+.ex-items td.act .mst-actions {
+  grid-column: auto;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
 }
 
 .rpt-filter {

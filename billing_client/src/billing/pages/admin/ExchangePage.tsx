@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { routerPathNames } from '../../../routes/routerPathNames';
 import { toast } from 'react-toastify';
 import { adminApi, adminData, adminError } from '../../../api/admin/admin-api-service';
 import { billingApi } from '../../../api/billing/billing-api-service';
@@ -11,9 +12,16 @@ type Item = { detailId: number; prodId: number; productName: string; qty: number
 type Bill = { billId: number; billNo: string; customerId: number; cusName: string; total: string; payable: string; paid: string; billDate: string; items: Item[] };
 type Hit = { id: number; name: string; phone?: string; mrp?: number; code?: string };
 
-const missingCustomer = (id?: number | null) => !id || Number(id) <= 1;
+const isBlankCustomerName = (name?: string | null) => {
+  const n = String(name || '').trim();
+  return !n || n === '-' || /^walk-?in$/i.test(n);
+};
+
+const missingCustomer = (bill: { customerId?: number | null; cusName?: string | null }) =>
+  Number(bill.customerId) <= 0 && isBlankCustomerName(bill.cusName);
 
 const ExchangePage: React.FC = () => {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [billNo, setBillNo] = useState('');
   const [bill, setBill] = useState<Bill | null>(null);
@@ -23,16 +31,11 @@ const ExchangePage: React.FC = () => {
   const [custPhone, setCustPhone] = useState('');
   const [custId, setCustId] = useState(0);
   const [custHits, setCustHits] = useState<Hit[]>([]);
-  const [exItem, setExItem] = useState<Item | null>(null);
-  const [prodTerm, setProdTerm] = useState('');
-  const [prodHits, setProdHits] = useState<Hit[]>([]);
-  const [newProd, setNewProd] = useState<Hit | null>(null);
-  const [newPrice, setNewPrice] = useState('');
   const [retItem, setRetItem] = useState<Item | null>(null);
   const [retQty, setRetQty] = useState('');
+  const [goBilling, setGoBilling] = useState(false);
   const [busy, setBusy] = useState(false);
   const timer = useRef<number | null>(null);
-  const prodTimer = useRef<number | null>(null);
   const assignLock = useRef(false);
   const loadedQuery = useRef('');
 
@@ -42,7 +45,7 @@ const ExchangePage: React.FC = () => {
     try {
       const data = adminData<Bill>(await adminApi.exchangeBill(no.trim()));
       setBill(data);
-      const missing = missingCustomer(data.customerId);
+      const missing = missingCustomer(data);
       setNeedCustomer(missing);
       setCustOpen(missing);
       if (missing) {
@@ -103,7 +106,7 @@ const ExchangePage: React.FC = () => {
     try {
       const res = adminData<any>(await adminApi.assignCustomer({
         billId: bill.billId,
-        customerId: custId > 1 ? custId : 0,
+        customerId: custId > 0 ? custId : 0,
         cusName: custName.trim(),
         cusPhn: custPhone.trim(),
       }));
@@ -115,67 +118,6 @@ const ExchangePage: React.FC = () => {
       toast.error(adminError(err, 'Could not assign customer'));
     } finally {
       assignLock.current = false;
-      setBusy(false);
-    }
-  };
-
-  const searchProd = (term: string) => {
-    setProdTerm(term);
-    setNewProd(null);
-    if (term.trim().length < 1) {
-      setProdHits([]);
-      return;
-    }
-    if (prodTimer.current) window.clearTimeout(prodTimer.current);
-    prodTimer.current = window.setTimeout(async () => {
-      try {
-        const hits = adminData<Hit[]>(await adminApi.exchangeProducts(term.trim()));
-        setProdHits(hits || []);
-      } catch {
-        setProdHits([]);
-      }
-    }, 250);
-  };
-
-  const pickProd = (p: Hit) => {
-    setNewProd(p);
-    setProdTerm(p.name);
-    setNewPrice(p.mrp != null ? String(p.mrp) : '');
-    setProdHits([]);
-  };
-
-  const openExchange = (item: Item) => {
-    setExItem(item);
-    setProdTerm('');
-    setProdHits([]);
-    setNewProd(null);
-    setNewPrice('');
-  };
-
-  const saveExchange = async () => {
-    if (!bill || !exItem || !newProd) {
-      toast.warning('Select the new product');
-      return;
-    }
-    const price = parseFloat(newPrice);
-    if (!(price > 0)) {
-      toast.warning('Enter a valid price');
-      return;
-    }
-    setBusy(true);
-    try {
-      const msg = adminData<string>(await adminApi.saveExchange({
-        billNo: bill.billNo,
-        detailId: exItem.detailId,
-        newProdId: newProd.id,
-        newPrice: price,
-      }));
-      toast.success(msg);
-      setExItem(null);
-      await load(bill.billNo);
-    } catch (err) {
-      toast.error(adminError(err, 'Exchange failed'));
-    } finally {
       setBusy(false);
     }
   };
@@ -197,6 +139,7 @@ const ExchangePage: React.FC = () => {
       toast.success(msg);
       setRetItem(null);
       await load(bill.billNo);
+      setGoBilling(true);
     } catch (err) {
       toast.error(adminError(err, 'Return failed'));
     } finally {
@@ -208,12 +151,12 @@ const ExchangePage: React.FC = () => {
     <div className="mst-page">
       <h2 className="mst-title"><i className="fas fa-sync" /> Product Exchange</h2>
       <div className="mst-card" style={{ marginBottom: 12 }}>
-        <div className="mst-card-b mst-form" style={{ gridTemplateColumns: 'minmax(220px, 360px) auto' }}>
-          <div className="mst-fg">
-            <label>Bill Number</label>
-            <input className="mst-inp" value={billNo} placeholder="Enter bill number…" onChange={(e) => setBillNo(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} />
-          </div>
-          <div className="mst-actions" style={{ alignItems: 'end' }}>
+        <div className="mst-card-b">
+          <div className="ex-load-row">
+            <div className="mst-fg">
+              <label>Bill Number</label>
+              <input className="mst-inp" value={billNo} placeholder="Enter bill number…" onChange={(e) => setBillNo(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} />
+            </div>
             <button className="mst-btn mst-btn-primary" type="button" disabled={busy} onClick={() => load()}>Load</button>
           </div>
         </div>
@@ -297,8 +240,29 @@ const ExchangePage: React.FC = () => {
         <div className="mst-card">
           <div className="mst-card-h">Bill Items — #{bill.billNo}</div>
           <div className="mst-table-wrap">
-            <table className="mst-table">
-              <thead><tr><th>#</th><th>Product</th><th>Qty</th><th>Price</th><th>Disc</th><th>Total</th><th>Status</th><th>Action</th></tr></thead>
+            <table className="mst-table ex-items">
+              <colgroup>
+                <col className="ex-idx" />
+                <col className="ex-name" />
+                <col className="ex-qty" />
+                <col className="ex-money" />
+                <col className="ex-money" />
+                <col className="ex-money" />
+                <col className="ex-status" />
+                <col className="ex-act" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Product</th>
+                  <th className="num">Qty</th>
+                  <th className="num">Price</th>
+                  <th className="num">Disc</th>
+                  <th className="num">Total</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
               <tbody>
                 {bill.items.map((item, i) => {
                   const exchanged = item.isExchanged === 1;
@@ -306,26 +270,21 @@ const ExchangePage: React.FC = () => {
                   return (
                     <tr key={item.detailId} className={exchanged ? 'crd-row-adv' : returned ? 'crd-row-old' : ''}>
                       <td>{i + 1}</td>
-                      <td>{item.productName}</td>
-                      <td>{item.qty}</td>
-                      <td>₹{item.price}</td>
-                      <td>₹{item.disc}</td>
-                      <td>₹{item.total}</td>
+                      <td title={item.productName}>{item.productName}</td>
+                      <td className="num">{item.qty}</td>
+                      <td className="num">₹{item.price}</td>
+                      <td className="num">₹{item.disc}</td>
+                      <td className="num">₹{item.total}</td>
                       <td>
                         <span className={`crd-badge ${exchanged ? 'adv' : returned ? 'old' : 'col'}`}>
                           {exchanged ? 'Exchanged' : returned ? 'Returned' : 'Active'}
                         </span>
                       </td>
-                      <td>
+                      <td className="act">
                         {exchanged || returned ? '—' : (
-                          <div className="mst-actions" style={{ gap: 6, margin: 0 }}>
-                            <button className="mst-btn mst-btn-primary" type="button" disabled={needCustomer} onClick={() => openExchange(item)}>
-                              <i className="fas fa-sync" /> Exchange
-                            </button>
-                            <button className="mst-btn mst-btn-outline" type="button" disabled={needCustomer} onClick={() => { setRetItem(item); setRetQty(String(item.qty)); }}>
-                              <i className="fas fa-undo" /> Return
-                            </button>
-                          </div>
+                          <button className="mst-btn mst-btn-primary" type="button" disabled={needCustomer} onClick={() => { setRetItem(item); setRetQty(String(item.qty)); }}>
+                            <i className="fas fa-undo" /> Return
+                          </button>
                         )}
                       </td>
                     </tr>
@@ -337,54 +296,16 @@ const ExchangePage: React.FC = () => {
         </div>
       )}
 
-      {exItem && bill && (
-        <div className="crd-modal" onClick={() => !busy && setExItem(null)}>
+      {goBilling && (
+        <div className="crd-modal" onClick={() => setGoBilling(false)}>
           <div className="crd-modal-box" onClick={(e) => e.stopPropagation()}>
-            <div className="crd-modal-h">
-              <h4 style={{ margin: 0 }}>Exchange Item — Bill #{bill.billNo}</h4>
-              <button className="mst-btn mst-btn-outline" type="button" disabled={busy} onClick={() => setExItem(null)}>Close</button>
-            </div>
-            <div className="crd-modal-body" style={{ padding: 16 }}>
-              <div className="mst-note" style={{ marginBottom: 12 }}>
-                Old: <strong>{exItem.productName}</strong> | Qty {exItem.qty} | Price ₹{exItem.price} | Total ₹{exItem.total}
-              </div>
-              <div className="pos-fg" style={{ marginBottom: 12 }}>
-                <span className="pos-lbl">New product <span className="req">*</span></span>
-                <input
-                  className="pos-inp pos-inp-lg"
-                  value={prodTerm}
-                  placeholder="Type name or code"
-                  onChange={(e) => searchProd(e.target.value)}
-                />
-                {prodHits.length > 0 && (
-                  <div className="pos-suggest">
-                    {prodHits.map((p) => (
-                      <button key={p.id} type="button" onClick={() => pickProd(p)}>
-                        {p.name}{p.code ? ` · ${p.code}` : ''}{p.mrp != null ? ` · ₹${p.mrp}` : ''}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              {newProd && <div className="pos-banner" style={{ marginBottom: 12 }}>Selected: {newProd.name}</div>}
-              <div className="mst-fg" style={{ marginBottom: 12 }}>
-                <label>New price</label>
-                <input className="mst-inp" type="number" min="0.01" step="0.01" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} />
-              </div>
-              {newProd && parseFloat(newPrice) > 0 && (
-                <div className="mst-note" style={{ marginBottom: 12 }}>
-                  New total ₹{(parseFloat(newPrice) * exItem.qty).toFixed(2)}
-                  {parseFloat(newPrice) * exItem.qty < exItem.total
-                    ? ` — difference credited as exchange points`
-                    : parseFloat(newPrice) * exItem.qty > exItem.total
-                      ? ` — bill amount will increase`
-                      : ' — same amount'}
-                </div>
-              )}
+            <div className="mst-card-h">Return successful</div>
+            <div className="mst-card-b mst-form one-col">
+              <div className="mst-note">Item returned. Go to billing?</div>
               <div className="mst-actions">
-                <button className="mst-btn mst-btn-outline" type="button" disabled={busy} onClick={() => setExItem(null)}>Cancel</button>
-                <button className="mst-btn mst-btn-primary" type="button" disabled={busy || !newProd} onClick={saveExchange}>
-                  Confirm Exchange
+                <button className="mst-btn mst-btn-outline" type="button" onClick={() => setGoBilling(false)}>Stay here</button>
+                <button className="mst-btn mst-btn-primary" type="button" onClick={() => navigate(routerPathNames.billing)}>
+                  Go to Billing
                 </button>
               </div>
             </div>

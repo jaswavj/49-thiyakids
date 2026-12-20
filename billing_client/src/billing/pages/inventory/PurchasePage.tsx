@@ -127,6 +127,7 @@ const PurchasePage: React.FC = () => {
   const [pending, setPending] = useState<Product | null>(null);
   const [addQty, setAddQty] = useState('1');
   const [addCost, setAddCost] = useState('');
+  const [addMrp, setAddMrp] = useState('');
   const qtyRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -169,9 +170,11 @@ const PurchasePage: React.FC = () => {
   const openAdd = (product: Product) => {
     const factor = productConvFactor(product);
     const baseCost = storedToBaseAmount(Number(product.cost ?? 0), factor);
+    const baseMrp = storedToBaseAmount(Number(product.mrp ?? 0), factor);
     setPending(product);
     setAddQty('1');
     setAddCost(formAmountText(baseCost));
+    setAddMrp(formAmountText(baseMrp) || String(baseMrp));
     setSearch('');
     setHits([]);
   };
@@ -186,8 +189,10 @@ const PurchasePage: React.FC = () => {
       toast.warning('Enter cost');
       return;
     }
-    const factor = productConvFactor(pending);
-    const baseMrp = storedToBaseAmount(Number(pending.mrp ?? 0), factor);
+    if (addMrp.trim() === '' || n(addMrp) <= 0) {
+      toast.warning('Enter MRP');
+      return;
+    }
     setLines((prev) => [
       ...prev,
       {
@@ -197,7 +202,7 @@ const PurchasePage: React.FC = () => {
         qty: addQty,
         free: '0',
         cost: String(n(addCost)),
-        mrp: formAmountText(baseMrp) || String(baseMrp),
+        mrp: String(n(addMrp)),
         disc: '0',
         tax: String(pending.gst ?? 0),
         convertionCalc: pending.convertionCalculation || 1,
@@ -209,6 +214,7 @@ const PurchasePage: React.FC = () => {
     setPending(null);
     setAddQty('1');
     setAddCost('');
+    setAddMrp('');
     setTimeout(() => searchRef.current?.focus(), 0);
   };
 
@@ -435,7 +441,6 @@ const PurchasePage: React.FC = () => {
       {pending && (() => {
         const factor = productConvFactor(pending);
         const convUnit = pending.convertionUnit?.trim() || '';
-        const baseMrp = formAmountText(storedToBaseAmount(Number(pending.mrp ?? 0), factor));
         const qtyLabel = pending.unitName ? `Qty (${pending.unitName})` : 'Qty';
         return (
         <div className="pos-modal-back" onClick={() => setPending(null)}>
@@ -480,8 +485,16 @@ const PurchasePage: React.FC = () => {
                 </div>
                 <div className="pos-fg" style={{ minWidth: 140, flex: 1 }}>
                   <span className="pos-lbl">MRP{pending.unitName ? ` (${pending.unitName})` : ''}</span>
-                  <input className="pos-inp" readOnly value={baseMrp} />
-                  {convHint(factor, convUnit, baseMrp)}
+                  <input
+                    className="pos-inp pos-inp-lg"
+                    type="number"
+                    min="0.001"
+                    step="0.001"
+                    value={addMrp}
+                    onChange={(e) => setAddMrp(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && confirmAdd()}
+                  />
+                  {convHint(factor, convUnit, addMrp)}
                 </div>
               </div>
               <div className="pos-acts" style={{ marginTop: 4 }}>

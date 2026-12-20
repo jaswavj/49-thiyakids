@@ -1522,8 +1522,8 @@ const BillingPage: React.FC = () => {
                 {lines.map((line, idx) => (
                   <tr key={line.key} onClick={() => showHistory(line)} style={{ cursor: 'pointer' }}>
                     <td>{idx + 1}</td>
-                    <td>{line.code}</td>
-                    <td>{line.name}</td>
+                    <td title={line.code}>{line.code}</td>
+                    <td title={line.name}>{line.name}</td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <div className="pos-qty-cell">
                         <input

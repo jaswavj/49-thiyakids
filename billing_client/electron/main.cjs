@@ -84,7 +84,9 @@ const createWindow = () => {
     win.show();
     win.maximize();
   });
-  win.webContents.on('did-fail-load', (_event, code, desc, url) => {
+  win.webContents.on('did-fail-load', (_event, code, desc, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    if (code === -3) return; // ERR_ABORTED — hash / in-app navigation
     dialog.showErrorBox('JASXBILL', `Failed to load screen (${code}): ${desc}\n${url}`);
   });
 

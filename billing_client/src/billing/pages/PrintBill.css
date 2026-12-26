@@ -325,6 +325,15 @@
 }
 
 .th-center { text-align: center; }
+.th-logo {
+  display: block;
+  width: 42mm;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto 2mm;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
 .th-name { font-size: 16px; font-weight: 700; }
 .th-small { font-size: 9px; }
 .th-bold { font-weight: 700; }

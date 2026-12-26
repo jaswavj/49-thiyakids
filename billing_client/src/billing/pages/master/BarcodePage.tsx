@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { useSelector } from 'react-redux';
 import { toast } from 'react-toastify';
 import { masterApi, masterData, masterError, masterPage } from '../../../api/master/master-api-service';
 import ListPagination, { DEFAULT_PAGE_SIZE } from '../../components/ListPagination';
+import { RootState } from '../../../state/store';
+import billingConfig from '../../../billingConfig';
 import './Master.css';
 import '../users/Users.css';
 
@@ -9,6 +12,7 @@ type Item = { id: number; name: string; code: string; mrp: number; unit: string 
 type QueueItem = Item & { qty: number };
 
 const BarcodePage: React.FC = () => {
+  const shopName = useSelector((s: RootState) => s.loginData.shopName?.trim()) || billingConfig.appName;
   const [rows, setRows] = useState<Item[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -86,6 +90,7 @@ const BarcodePage: React.FC = () => {
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;');
     const payload = labels.map((item) => ({
+      shop: shopName,
       name: item.name,
       code: item.code,
       mrp: Number(item.mrp || 0).toFixed(2),
@@ -94,10 +99,12 @@ const BarcodePage: React.FC = () => {
     for (let i = 0; i < payload.length; i += perRow) {
       grouped.push(payload.slice(i, i + perRow));
     }
-    const svgH = Math.max(7, Math.round(h * 0.34));
+    const svgH = Math.max(7, Math.round(h * 0.30));
     const svgW = Math.max(16, w - 4);
-    const titleMm = h >= 28 ? 3.6 : 3.3;
-    const mrpMm = h >= 28 ? 3.6 : 3.3;
+    const shopMm = h >= 28 ? 2.6 : 2.3;
+    const nameMm = h >= 28 ? 2.4 : 2.1;
+    const codeMm = h >= 28 ? 2.6 : 2.4;
+    const rsMm = h >= 28 ? 3.0 : 2.7;
     let idx = 0;
     const rowsHtml = grouped
       .map(
@@ -105,8 +112,7 @@ const BarcodePage: React.FC = () => {
           `<div class="row">${row
             .map((item) => {
               const n = idx++;
-              const head = [item.name, item.code].filter(Boolean).join(' - ');
-              return `<div class="label"><div class="head">${esc(head)}</div><svg id="p-${n}"></svg><div class="mrp">MRP Rs ${item.mrp}</div></div>`;
+              return `<div class="label"><div class="shop">${esc(item.shop)}</div><div class="pname">${esc(item.name)}</div><svg id="p-${n}"></svg><div class="foot"><span class="code">${esc(item.code)}</span><span class="rs">Rs ${item.mrp}</span></div></div>`;
             })
             .join('')}</div>`
       )
@@ -135,7 +141,7 @@ const BarcodePage: React.FC = () => {
         .label {
           width: ${w}mm;
           height: ${h}mm;
-          padding: 1mm 1mm 0.8mm;
+          padding: 1mm 1.2mm 0.8mm;
           text-align: center;
           overflow: hidden;
           display: flex;
@@ -143,20 +149,48 @@ const BarcodePage: React.FC = () => {
           align-items: center;
           justify-content: center;
         }
-        .head {
-          font-size: ${titleMm}mm;
+        .shop {
+          font-size: ${shopMm}mm;
           font-weight: 800;
-          line-height: 1.15;
+          line-height: 1.1;
           max-width: ${w - 2}mm;
           white-space: nowrap;
           overflow: hidden;
           text-overflow: ellipsis;
         }
-        .mrp {
-          font-size: ${mrpMm}mm;
-          font-weight: 800;
-          margin-top: 0.5mm;
+        .pname {
+          font-size: ${nameMm}mm;
+          font-weight: 700;
           line-height: 1.1;
+          margin-top: 0.15mm;
+          max-width: ${w - 2}mm;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .foot {
+          width: 100%;
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 1mm;
+          margin-top: 0.4mm;
+        }
+        .code {
+          font-size: ${codeMm}mm;
+          font-weight: 700;
+          line-height: 1.15;
+          min-width: 0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .rs {
+          font-size: ${rsMm}mm;
+          font-weight: 800;
+          line-height: 1.15;
+          white-space: nowrap;
+          flex-shrink: 0;
         }
         svg { width: ${svgW}mm; height: ${svgH}mm; }
       </style></head><body>

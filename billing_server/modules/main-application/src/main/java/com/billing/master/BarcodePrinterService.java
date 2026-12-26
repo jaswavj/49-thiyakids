@@ -27,9 +27,11 @@ public class BarcodePrinterService {
 
     private static final byte[] INIT = {0x1B, 0x40};
     private static final byte[] ALIGN_CENTER = {0x1B, 0x61, 0x01};
+    private static final byte[] ALIGN_LEFT = {0x1B, 0x61, 0x00};
     private static final byte[] BOLD_ON = {0x1B, 0x45, 0x01};
     private static final byte[] BOLD_OFF = {0x1B, 0x45, 0x00};
     private static final byte[] FONT_NORMAL = {0x1B, 0x21, 0x00};
+    private static final byte[] FONT_SMALL = {0x1B, 0x21, 0x01};
     private static final DecimalFormat DF = new DecimalFormat("0.00");
 
     private final AdminService adminService;
@@ -107,14 +109,25 @@ public class BarcodePrinterService {
         if (code.isBlank()) {
             throw new RuntimeException("Product code is required for barcode: " + (name.isBlank() ? "item" : name));
         }
-        String head = name.isBlank() ? code : (code.isBlank() ? name : clip(name, 18) + " - " + code);
+        String shop = nz(company.getShopName());
         write(out, BOLD_ON);
-        write(out, clip(head, 32) + "\n");
+        if (!shop.isBlank()) {
+            write(out, clip(shop, 28) + "\n");
+        }
+        if (!name.isBlank()) {
+            write(out, clip(name, 28) + "\n");
+        }
         write(out, BOLD_OFF);
         writeBarcode(out, code);
+        write(out, FONT_NORMAL);
         write(out, BOLD_ON);
-        write(out, "MRP Rs " + DF.format(item.getMrp() == null ? 0 : item.getMrp()) + "\n");
+        write(out, ALIGN_LEFT);
+        String price = "Rs " + DF.format(item.getMrp() == null ? 0 : item.getMrp());
+        int width = 32;
+        String left = clip(code, Math.max(4, width - price.length() - 1));
+        write(out, padRight(left, width - price.length()) + price + "\n");
         write(out, BOLD_OFF);
+        write(out, ALIGN_CENTER);
     }
 
     private void writeBarcode(ByteArrayOutputStream out, String code) {
@@ -205,5 +218,12 @@ public class BarcodePrinterService {
             return value;
         }
         return value.substring(0, max);
+    }
+
+    private String padRight(String value, int width) {
+        if (value.length() >= width) {
+            return value;
+        }
+        return value + " ".repeat(width - value.length());
     }
 }

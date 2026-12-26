@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { BillingApiService } from '../../api/billing/billing-api-service';
 import { A4Invoice } from './A4Invoice';
+import thiyaLogo from '../../assets/images/thiyalogo.png';
 import './PrintBill.css';
 
 const api = new BillingApiService();
@@ -105,6 +106,7 @@ const PrintBill: React.FC = () => {
       ) : (
         <div className="th-wrap">
           <div className="th-center">
+            <img className="th-logo" src={thiyaLogo} alt="" />
             <div className="th-name">{bill.companyName}</div>
             <div className="th-small">{bill.companyAddress}</div>
             {hasVal(bill.companyGstin) && <div className="th-small">GSTIN: {bill.companyGstin}</div>}

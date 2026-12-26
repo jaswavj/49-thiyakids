@@ -7,9 +7,15 @@ import com.billing.pos.dto.PrintDispatchData;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import javax.imageio.ImageIO;
 import javax.print.PrintService;
 import javax.print.PrintServiceLookup;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -235,6 +241,7 @@ public class PosPrinterService {
         write(out, FONT_NORMAL);
         write(out, FONT_A);
         write(out, ALIGN_CENTER);
+        writeLogo(out, width);
         write(out, BOLD_ON);
         write(out, nz(bill.getCompanyName()) + "\n");
         write(out, BOLD_OFF);
@@ -430,6 +437,100 @@ public class PosPrinterService {
         }
         int pad = (width - text.length()) / 2;
         return " ".repeat(pad) + text + "\n";
+    }
+
+    private void writeLogo(ByteArrayOutputStream out, int width) {
+        try {
+            byte[] cmd = logoCommand(384);
+            if (cmd.length > 0) {
+                write(out, cmd);
+                write(out, "\n");
+            }
+        } catch (Exception ignored) {
+            // keep printing the receipt if the logo cannot be rasterized
+        }
+    }
+
+    private byte[] logoCommand(int maxDots) throws Exception {
+        InputStream in = PosPrinterService.class.getResourceAsStream("/print/thiyalogo.png");
+        if (in == null) {
+            return new byte[0];
+        }
+        BufferedImage src;
+        try (InputStream stream = in) {
+            src = ImageIO.read(stream);
+        }
+        if (src == null) {
+            return new byte[0];
+        }
+        BufferedImage cropped = cropWhitespace(src);
+        int canvasW = Math.max(8, (maxDots / 8) * 8);
+        int logoW = Math.max(8, ((int) (canvasW * 0.92) / 8) * 8);
+        int logoH = Math.max(1, Math.round(cropped.getHeight() * (logoW / (float) cropped.getWidth())));
+        logoH = Math.min(logoH, 255);
+        BufferedImage scaled = new BufferedImage(canvasW, logoH, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = scaled.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, canvasW, logoH);
+        g.drawImage(cropped, (canvasW - logoW) / 2, 0, logoW, logoH, null);
+        g.dispose();
+        return toGsV0(scaled);
+    }
+
+    private BufferedImage cropWhitespace(BufferedImage src) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int minX = w;
+        int minY = h;
+        int maxX = 0;
+        int maxY = 0;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+                int rgb = src.getRGB(x, y);
+                int a = (rgb >>> 24) & 0xff;
+                int lum = (((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff)) / 3;
+                if (a > 20 && lum < 240) {
+                    if (x < minX) minX = x;
+                    if (y < minY) minY = y;
+                    if (x > maxX) maxX = x;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX <= minX || maxY <= minY) {
+            return src;
+        }
+        int pad = 4;
+        minX = Math.max(0, minX - pad);
+        minY = Math.max(0, minY - pad);
+        maxX = Math.min(w - 1, maxX + pad);
+        maxY = Math.min(h - 1, maxY + pad);
+        return src.getSubimage(minX, minY, maxX - minX + 1, maxY - minY + 1);
+    }
+
+    private byte[] toGsV0(BufferedImage img) {
+        int width = img.getWidth();
+        int height = img.getHeight();
+        int widthBytes = (width + 7) / 8;
+        byte[] data = new byte[widthBytes * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int rgb = img.getRGB(x, y);
+                int lum = (((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff)) / 3;
+                if (lum < 160) {
+                    data[y * widthBytes + (x / 8)] |= (byte) (0x80 >> (x % 8));
+                }
+            }
+        }
+        ByteArrayOutputStream cmd = new ByteArrayOutputStream(8 + data.length);
+        cmd.writeBytes(new byte[]{
+                0x1D, 0x76, 0x30, 0x00,
+                (byte) (widthBytes & 0xFF), (byte) ((widthBytes >> 8) & 0xFF),
+                (byte) (height & 0xFF), (byte) ((height >> 8) & 0xFF)
+        });
+        cmd.writeBytes(data);
+        return cmd.toByteArray();
     }
 
     private void write(ByteArrayOutputStream out, byte[] data) {

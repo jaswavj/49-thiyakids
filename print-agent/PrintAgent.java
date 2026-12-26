@@ -10,6 +10,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Base64;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -81,71 +83,94 @@ public class PrintAgent {
     }
 
     private static boolean rawPrint(String printerName, byte[] data) {
+        Path bin = null;
+        Path ps1 = null;
         try {
-            String script = script(printerName, Base64.getEncoder().encodeToString(data));
-            String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+            bin = Files.createTempFile("jasx-raw-", ".bin");
+            ps1 = Files.createTempFile("jasx-raw-", ".ps1");
+            Files.write(bin, data);
+            Files.writeString(ps1, AGENT_SCRIPT, StandardCharsets.UTF_8);
             Process process = new ProcessBuilder(
                     "powershell.exe",
                     "-NoProfile",
                     "-NonInteractive",
                     "-ExecutionPolicy", "Bypass",
-                    "-EncodedCommand", encoded
+                    "-File", ps1.toAbsolutePath().toString(),
+                    "-Printer", printerName.trim(),
+                    "-FilePath", bin.toAbsolutePath().toString()
             ).redirectErrorStream(true).start();
-            boolean finished = process.waitFor(25, TimeUnit.SECONDS);
+            boolean finished = process.waitFor(40, TimeUnit.SECONDS);
             return finished && process.exitValue() == 0;
         } catch (Exception ex) {
             System.err.println("RAW print failed: " + ex.getMessage());
             return false;
+        } finally {
+            try { if (bin != null) Files.deleteIfExists(bin); } catch (Exception ignored) {}
+            try { if (ps1 != null) Files.deleteIfExists(ps1); } catch (Exception ignored) {}
         }
     }
 
-    private static String script(String printerName, String payloadB64) {
-        return """
-                $ErrorActionPreference = 'Stop'
-                Add-Type @"
-                using System;
-                using System.Runtime.InteropServices;
-                public class JasxAgentRaw {
-                  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-                  public class DOCINFO {
-                    [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
-                    [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
-                    [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
-                  }
-                  [DllImport("winspool.drv", CharSet = CharSet.Unicode, ExactSpelling = false, SetLastError = true)]
-                  public static extern bool OpenPrinter(string pPrinterName, out IntPtr hPrinter, IntPtr pDefault);
-                  [DllImport("winspool.drv", SetLastError = true)]
-                  public static extern bool ClosePrinter(IntPtr hPrinter);
-                  [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", CharSet = CharSet.Unicode, SetLastError = true)]
-                  public static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFO di);
-                  [DllImport("winspool.drv", SetLastError = true)]
-                  public static extern bool EndDocPrinter(IntPtr hPrinter);
-                  [DllImport("winspool.drv", SetLastError = true)]
-                  public static extern bool StartPagePrinter(IntPtr hPrinter);
-                  [DllImport("winspool.drv", SetLastError = true)]
-                  public static extern bool EndPagePrinter(IntPtr hPrinter);
-                  [DllImport("winspool.drv", SetLastError = true)]
-                  public static extern bool WritePrinter(IntPtr hPrinter, byte[] pBytes, int dwCount, out int dwWritten);
-                }
-                "@
-                $h = [IntPtr]::Zero
-                if (-not [JasxAgentRaw]::OpenPrinter('%s', [ref]$h, [IntPtr]::Zero)) { exit 2 }
-                $di = New-Object JasxAgentRaw+DOCINFO
-                $di.pDocName = 'JASXBILL'
-                $di.pOutputFile = $null
-                $di.pDataType = 'RAW'
-                if (-not [JasxAgentRaw]::StartDocPrinter($h, 1, $di)) { [JasxAgentRaw]::ClosePrinter($h); exit 3 }
-                [JasxAgentRaw]::StartPagePrinter($h) | Out-Null
-                $bytes = [Convert]::FromBase64String('%s')
-                $written = 0
-                $ok = [JasxAgentRaw]::WritePrinter($h, $bytes, $bytes.Length, [ref]$written)
-                [JasxAgentRaw]::EndPagePrinter($h) | Out-Null
-                [JasxAgentRaw]::EndDocPrinter($h) | Out-Null
-                [JasxAgentRaw]::ClosePrinter($h) | Out-Null
-                if (-not $ok -or $written -le 0) { exit 4 }
-                exit 0
-                """.formatted(escapePs(printerName), payloadB64);
-    }
+    private static final String AGENT_SCRIPT = """
+            param(
+              [Parameter(Mandatory=$true)][string]$Printer,
+              [Parameter(Mandatory=$true)][string]$FilePath
+            )
+            $ErrorActionPreference = 'Stop'
+            if (-not ('JasxAgentRaw' -as [type])) {
+              Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public class JasxAgentRaw {
+              [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+              public class DOCINFO {
+                [MarshalAs(UnmanagedType.LPWStr)] public string pDocName;
+                [MarshalAs(UnmanagedType.LPWStr)] public string pOutputFile;
+                [MarshalAs(UnmanagedType.LPWStr)] public string pDataType;
+              }
+              [DllImport("winspool.drv", CharSet = CharSet.Unicode, ExactSpelling = false, SetLastError = true)]
+              public static extern bool OpenPrinter(string pPrinterName, out IntPtr hPrinter, IntPtr pDefault);
+              [DllImport("winspool.drv", SetLastError = true)]
+              public static extern bool ClosePrinter(IntPtr hPrinter);
+              [DllImport("winspool.drv", EntryPoint = "StartDocPrinterW", CharSet = CharSet.Unicode, SetLastError = true)]
+              public static extern bool StartDocPrinter(IntPtr hPrinter, int level, [In, MarshalAs(UnmanagedType.LPStruct)] DOCINFO di);
+              [DllImport("winspool.drv", SetLastError = true)]
+              public static extern bool EndDocPrinter(IntPtr hPrinter);
+              [DllImport("winspool.drv", SetLastError = true)]
+              public static extern bool StartPagePrinter(IntPtr hPrinter);
+              [DllImport("winspool.drv", SetLastError = true)]
+              public static extern bool EndPagePrinter(IntPtr hPrinter);
+              [DllImport("winspool.drv", SetLastError = true)]
+              public static extern bool WritePrinter(IntPtr hPrinter, byte[] pBytes, int dwCount, out int dwWritten);
+            }
+            "@
+            }
+            $h = [IntPtr]::Zero
+            if (-not [JasxAgentRaw]::OpenPrinter($Printer, [ref]$h, [IntPtr]::Zero)) { exit 2 }
+            $di = New-Object JasxAgentRaw+DOCINFO
+            $di.pDocName = 'JASXBILL'
+            $di.pOutputFile = $null
+            $di.pDataType = 'RAW'
+            if (-not [JasxAgentRaw]::StartDocPrinter($h, 1, $di)) { [JasxAgentRaw]::ClosePrinter($h); exit 3 }
+            [JasxAgentRaw]::StartPagePrinter($h) | Out-Null
+            $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+            $offset = 0
+            $ok = $true
+            $writtenTotal = 0
+            while ($offset -lt $bytes.Length) {
+              $n = [Math]::Min(32768, $bytes.Length - $offset)
+              $chunk = New-Object byte[] $n
+              [Array]::Copy($bytes, $offset, $chunk, 0, $n)
+              $written = 0
+              if (-not [JasxAgentRaw]::WritePrinter($h, $chunk, $chunk.Length, [ref]$written)) { $ok = $false; break }
+              $writtenTotal += $written
+              $offset += $n
+            }
+            [JasxAgentRaw]::EndPagePrinter($h) | Out-Null
+            [JasxAgentRaw]::EndDocPrinter($h) | Out-Null
+            [JasxAgentRaw]::ClosePrinter($h) | Out-Null
+            if (-not $ok -or $writtenTotal -le 0) { exit 4 }
+            exit 0
+            """;
 
     private static void cors(HttpExchange exchange) {
         Headers headers = exchange.getResponseHeaders();
@@ -201,9 +226,5 @@ public class PrintAgent {
 
     private static String escapeJson(String value) {
         return value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
-
-    private static String escapePs(String value) {
-        return value.replace("'", "''");
     }
 }

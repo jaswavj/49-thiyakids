@@ -27,11 +27,11 @@ public class BarcodePrinterService {
 
     private static final byte[] INIT = {0x1B, 0x40};
     private static final byte[] ALIGN_CENTER = {0x1B, 0x61, 0x01};
-    private static final byte[] ALIGN_LEFT = {0x1B, 0x61, 0x00};
     private static final byte[] BOLD_ON = {0x1B, 0x45, 0x01};
     private static final byte[] BOLD_OFF = {0x1B, 0x45, 0x00};
     private static final byte[] FONT_NORMAL = {0x1B, 0x21, 0x00};
     private static final byte[] FONT_SMALL = {0x1B, 0x21, 0x01};
+    private static final byte[] FONT_SHOP = {0x1B, 0x21, 0x18};
     private static final DecimalFormat DF = new DecimalFormat("0.00");
 
     private final AdminService adminService;
@@ -91,7 +91,7 @@ public class BarcodePrinterService {
             int qty = item.getQty() == null ? 0 : item.getQty();
             for (int i = 0; i < qty; i++) {
                 printed++;
-                writeLabel(out, company, item);
+                writeLabel(out, company, item, labelCols(company), barcodeModule(company));
                 if (printed < copies) {
                     write(out, new byte[]{0x1B, 0x64, 0x01});
                 }
@@ -103,36 +103,36 @@ public class BarcodePrinterService {
         return out.toByteArray();
     }
 
-    private void writeLabel(ByteArrayOutputStream out, CompanyDetailsData company, BarcodePrintRequest.BarcodePrintLine item) {
+    private void writeLabel(ByteArrayOutputStream out, CompanyDetailsData company, BarcodePrintRequest.BarcodePrintLine item, int cols, int module) {
         String name = nz(item.getName());
         String code = nz(item.getCode());
         if (code.isBlank()) {
             throw new RuntimeException("Product code is required for barcode: " + (name.isBlank() ? "item" : name));
         }
         String shop = nz(company.getShopName());
-        write(out, BOLD_ON);
         if (!shop.isBlank()) {
-            write(out, clip(shop, 28) + "\n");
+            write(out, FONT_SHOP);
+            write(out, BOLD_ON);
+            write(out, clip(shop, cols) + "\n");
+            write(out, BOLD_OFF);
+            write(out, FONT_NORMAL);
         }
+        write(out, BOLD_ON);
         if (!name.isBlank()) {
-            write(out, clip(name, 28) + "\n");
+            write(out, clip(name, cols) + "\n");
         }
+        write(out, clip(code, cols) + "\n");
         write(out, BOLD_OFF);
-        writeBarcode(out, code);
+        writeBarcode(out, code, module);
         write(out, FONT_NORMAL);
         write(out, BOLD_ON);
-        write(out, ALIGN_LEFT);
-        String price = "Rs " + DF.format(item.getMrp() == null ? 0 : item.getMrp());
-        int width = 32;
-        String left = clip(code, Math.max(4, width - price.length() - 1));
-        write(out, padRight(left, width - price.length()) + price + "\n");
+        write(out, "Rs " + DF.format(item.getMrp() == null ? 0 : item.getMrp()) + "\n");
         write(out, BOLD_OFF);
-        write(out, ALIGN_CENTER);
     }
 
-    private void writeBarcode(ByteArrayOutputStream out, String code) {
-        write(out, new byte[]{0x1D, 0x68, 0x40});
-        write(out, new byte[]{0x1D, 0x77, 0x02});
+    private void writeBarcode(ByteArrayOutputStream out, String code, int module) {
+        write(out, new byte[]{0x1D, 0x68, 0x30});
+        write(out, new byte[]{0x1D, 0x77, (byte) module});
         write(out, new byte[]{0x1D, 0x48, 0x00});
         byte[] data = ("{B" + code).getBytes(StandardCharsets.US_ASCII);
         if (data.length > 80) {
@@ -141,6 +141,16 @@ public class BarcodePrinterService {
         write(out, new byte[]{0x1D, 0x6B, 0x49, (byte) data.length});
         out.writeBytes(data);
         write(out, "\n");
+    }
+
+    private int labelCols(CompanyDetailsData company) {
+        int mm = company.getBarcodeWidthMm() == null ? 50 : company.getBarcodeWidthMm();
+        return Math.max(16, Math.min(32, (int) Math.floor(mm / 1.7)));
+    }
+
+    private int barcodeModule(CompanyDetailsData company) {
+        int mm = company.getBarcodeWidthMm() == null ? 50 : company.getBarcodeWidthMm();
+        return mm < 40 ? 1 : 2;
     }
 
     private boolean sendRaw(String resolvedName, String configuredName, byte[] data) {
@@ -220,10 +230,4 @@ public class BarcodePrinterService {
         return value.substring(0, max);
     }
 
-    private String padRight(String value, int width) {
-        if (value.length() >= width) {
-            return value;
-        }
-        return value + " ".repeat(width - value.length());
-    }
 }

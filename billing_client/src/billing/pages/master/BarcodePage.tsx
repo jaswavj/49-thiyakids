@@ -99,12 +99,13 @@ const BarcodePage: React.FC = () => {
     for (let i = 0; i < payload.length; i += perRow) {
       grouped.push(payload.slice(i, i + perRow));
     }
-    const svgH = Math.max(7, Math.round(h * 0.30));
-    const svgW = Math.max(16, w - 4);
-    const shopMm = h >= 28 ? 2.6 : 2.3;
+    const padX = 1.6;
+    const innerW = Math.max(12, w - padX * 2);
+    const svgH = Math.max(6, Math.round(h * 0.28));
+    const shopMm = h >= 28 ? 3.2 : 2.9;
     const nameMm = h >= 28 ? 2.4 : 2.1;
-    const codeMm = h >= 28 ? 2.6 : 2.4;
-    const rsMm = h >= 28 ? 3.0 : 2.7;
+    const codeMm = h >= 28 ? 2.4 : 2.2;
+    const rsMm = h >= 28 ? 2.8 : 2.5;
     let idx = 0;
     const rowsHtml = grouped
       .map(
@@ -112,7 +113,7 @@ const BarcodePage: React.FC = () => {
           `<div class="row">${row
             .map((item) => {
               const n = idx++;
-              return `<div class="label"><div class="shop">${esc(item.shop)}</div><div class="pname">${esc(item.name)}</div><svg id="p-${n}"></svg><div class="foot"><span class="code">${esc(item.code)}</span><span class="rs">Rs ${item.mrp}</span></div></div>`;
+              return `<div class="label"><div class="shop">${esc(item.shop)}</div><div class="pname">${esc(item.name)}</div><div class="code">${esc(item.code)}</div><div class="bc"><svg id="p-${n}"></svg></div><div class="rs">Rs ${item.mrp}</div></div>`;
             })
             .join('')}</div>`
       )
@@ -139,67 +140,84 @@ const BarcodePage: React.FC = () => {
         }
         .row:last-child { page-break-after: auto; break-after: auto; }
         .label {
+          flex: 0 0 ${w}mm;
           width: ${w}mm;
+          max-width: ${w}mm;
           height: ${h}mm;
-          padding: 1mm 1.2mm 0.8mm;
+          padding: 0.8mm ${padX}mm;
           text-align: center;
           overflow: hidden;
           display: flex;
           flex-direction: column;
           align-items: center;
           justify-content: center;
+          box-sizing: border-box;
+        }
+        .shop, .pname, .code, .rs {
+          width: 100%;
+          max-width: ${innerW}mm;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          line-height: 1.15;
+          text-align: center;
         }
         .shop {
           font-size: ${shopMm}mm;
           font-weight: 800;
-          line-height: 1.1;
-          max-width: ${w - 2}mm;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
         }
         .pname {
           font-size: ${nameMm}mm;
           font-weight: 700;
-          line-height: 1.1;
           margin-top: 0.15mm;
-          max-width: ${w - 2}mm;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-        }
-        .foot {
-          width: 100%;
-          display: flex;
-          align-items: baseline;
-          justify-content: space-between;
-          gap: 1mm;
-          margin-top: 0.4mm;
         }
         .code {
           font-size: ${codeMm}mm;
           font-weight: 700;
-          line-height: 1.15;
-          min-width: 0;
-          white-space: nowrap;
+          margin-top: 0.1mm;
+        }
+        .bc {
+          width: ${innerW}mm;
+          max-width: 100%;
+          height: ${svgH}mm;
+          margin: 0.5mm 0 0.3mm;
           overflow: hidden;
-          text-overflow: ellipsis;
+          display: flex;
+          justify-content: center;
+          align-items: center;
+        }
+        .bc svg {
+          display: block;
+          margin: 0 auto;
+          width: auto !important;
+          max-width: 88% !important;
+          height: ${svgH}mm !important;
         }
         .rs {
           font-size: ${rsMm}mm;
           font-weight: 800;
-          line-height: 1.15;
-          white-space: nowrap;
-          flex-shrink: 0;
         }
-        svg { width: ${svgW}mm; height: ${svgH}mm; }
       </style></head><body>
       ${rowsHtml}
       <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
       <script>
         const items = ${JSON.stringify(payload.map((l) => l.code))};
         items.forEach((code, i) => {
-          try { JsBarcode('#p-' + i, String(code || ''), { format: 'CODE128', displayValue: false, height: ${Math.max(24, svgH * 2)}, width: 1.15, margin: 0 }); } catch (e) {}
+          const el = document.getElementById('p-' + i);
+          if (!el) return;
+          try {
+            JsBarcode(el, String(code || ''), { format: 'CODE128', displayValue: false, height: 40, width: 1.2, margin: 0 });
+            const iw = el.getAttribute('width') || '100';
+            const ih = el.getAttribute('height') || '40';
+            el.setAttribute('viewBox', '0 0 ' + iw + ' ' + ih);
+            el.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+            el.removeAttribute('width');
+            el.removeAttribute('height');
+            el.style.width = 'auto';
+            el.style.maxWidth = '88%';
+            el.style.height = '${svgH}mm';
+            el.style.margin = '0 auto';
+          } catch (e) {}
         });
         window.addEventListener('afterprint', () => window.close());
         setTimeout(() => window.print(), 350);

@@ -7,24 +7,15 @@ import com.billing.pos.dto.PrintDispatchData;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
-import javax.imageio.ImageIO;
 import javax.print.PrintService;
 import javax.print.PrintServiceLookup;
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.DecimalFormat;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -70,7 +61,7 @@ public class PosPrinterService {
     public PrintDispatchData printReceipt(String billNo) {
         CompanyDetailsData company = adminService.company();
         PrintBillData bill = readService.printBill(billNo);
-        String printerName = firstName(bill.getPrinterName(), company.getPrinterName());
+        String printerName = firstName(company.getPrinterName(), bill.getPrinterName());
         int width = receiptWidth(printerName);
         byte[] receipt;
         try {
@@ -81,7 +72,7 @@ public class PosPrinterService {
         int thermalPrintType = company.getThermalPrintType() == null ? 1 : company.getThermalPrintType();
         if (thermalPrintType == 2) {
             if (printerName.isBlank()) {
-                throw new RuntimeException("Printer name not found.");
+                throw new RuntimeException("Printer name not found. Set the Windows printer name in Company Details.");
             }
             PrintDispatchData data = new PrintDispatchData();
             data.setType("local");
@@ -93,13 +84,13 @@ public class PosPrinterService {
         }
         if (printerName.isBlank()) {
             saveBillTxtOnError(company, bill, width);
-            throw new RuntimeException("Printer name not found.");
+            throw new RuntimeException("Printer name not found. Set the Windows printer name in Company Details.");
         }
         PrintService service = findPrintService(printerName);
         String localName = service != null ? service.getName() : printerName;
         if (!printOnThisMachine(localName, printerName, receipt)) {
             saveBillTxtOnError(company, bill, width);
-            throw new RuntimeException("Printer name not found.");
+            throw new RuntimeException("Could not print to \"" + printerName + "\". Use the exact Windows printer name from Devices and Printers.");
         }
         PrintDispatchData data = new PrintDispatchData();
         data.setType("printed");
@@ -174,20 +165,6 @@ public class PosPrinterService {
             sb.append(formatTotal("Old Balance:", "Rs " + DF.format(n(bill.getOldBalance())), width));
             sb.append(formatTotal("Final Balance:", "Rs " + DF.format(n(bill.getFinalBalance())), width));
         }
-        if (totals.gst > 0) {
-            sb.append(divider(width));
-            sb.append("GST Summary:\n");
-            List<Integer> rates = new ArrayList<>(totals.taxable.keySet());
-            Collections.sort(rates);
-            for (Integer rate : rates) {
-                if (rate > 0) {
-                    sb.append("GST").append(rate).append("% Txbl:Rs").append(DF.format(totals.taxable.get(rate))).append('\n');
-                    sb.append("CGST:Rs").append(DF.format(totals.cgst.get(rate)))
-                            .append(" SGST:Rs").append(DF.format(totals.sgst.get(rate))).append('\n');
-                }
-            }
-            sb.append(formatTotal("Total GST:", "Rs " + DF.format(totals.gst), width));
-        }
         sb.append(divider(width));
         appendCentered(sb, nz(bill.getAmountInWords()).toUpperCase(), width);
         appendCentered(sb, "Thank You! Visit Again", width);
@@ -214,25 +191,59 @@ public class PosPrinterService {
         if (!WinspoolRawPrinter.isWindows()) {
             return false;
         }
-        if (WinspoolRawPrinter.print(resolvedName, receipt)) {
+        if (WinspoolRawPrinter.print(configuredName, receipt)) {
             return true;
         }
-        return configuredName != null
-                && !configuredName.equalsIgnoreCase(resolvedName)
-                && WinspoolRawPrinter.print(configuredName, receipt);
+        if (resolvedName != null && !resolvedName.isBlank() && !resolvedName.equalsIgnoreCase(configuredName)
+                && WinspoolRawPrinter.print(resolvedName, receipt)) {
+            return true;
+        }
+        String leaf = printerLeaf(configuredName);
+        return !leaf.equalsIgnoreCase(configuredName) && WinspoolRawPrinter.print(leaf, receipt);
     }
 
     private PrintService findPrintService(String printerName) {
-        if (printerName == null || printerName.isBlank()) {
+        String needle = normalizePrinter(printerName);
+        if (needle.isEmpty()) {
             return null;
         }
         PrintService[] services = PrintServiceLookup.lookupPrintServices(null, null);
+        PrintService fuzzy = null;
         for (PrintService service : services) {
-            if (service.getName().toLowerCase().contains(printerName.toLowerCase())) {
+            if (service.getName() == null) {
+                continue;
+            }
+            String name = normalizePrinter(service.getName());
+            String leaf = printerLeaf(name);
+            if (name.equals(needle) || leaf.equals(needle)) {
                 return service;
             }
+            if (fuzzy == null && (name.contains(needle) || leaf.contains(needle)
+                    || (needle.length() >= 4 && (needle.contains(name) || needle.contains(leaf))))) {
+                fuzzy = service;
+            }
         }
-        return null;
+        return fuzzy;
+    }
+
+    private String normalizePrinter(String name) {
+        if (name == null) {
+            return "";
+        }
+        return name.replace('\u00a0', ' ')
+                .replaceAll("\\s+", " ")
+                .replaceAll("\\s*\\(redirected \\d+\\)\\s*", "")
+                .trim()
+                .toLowerCase();
+    }
+
+    private String printerLeaf(String name) {
+        if (name == null) {
+            return "";
+        }
+        String trimmed = name.trim();
+        int slash = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
+        return slash >= 0 ? trimmed.substring(slash + 1).trim() : trimmed;
     }
 
     private byte[] buildReceipt(PrintBillData bill, int width) throws Exception {
@@ -241,7 +252,6 @@ public class PosPrinterService {
         write(out, FONT_NORMAL);
         write(out, FONT_A);
         write(out, ALIGN_CENTER);
-        writeLogo(out, width);
         write(out, BOLD_ON);
         write(out, nz(bill.getCompanyName()) + "\n");
         write(out, BOLD_OFF);
@@ -295,13 +305,6 @@ public class PosPrinterService {
             write(out, formatTotal("Final Balance:", "Rs " + DF.format(n(bill.getFinalBalance())), width));
             write(out, BOLD_OFF);
         }
-        if (totals.gst > 0) {
-            write(out, divider(width));
-            write(out, BOLD_ON);
-            write(out, "GST Summary:\n");
-            write(out, BOLD_OFF);
-            writeGst(out, totals, width);
-        }
         write(out, divider(width));
         write(out, ALIGN_CENTER);
         write(out, nz(bill.getAmountInWords()).toUpperCase() + "\n");
@@ -349,20 +352,6 @@ public class PosPrinterService {
         }
         totals.finalPaid = Math.max(0, totals.amount - totals.extra - totals.exchPoint);
         return totals;
-    }
-
-    private void writeGst(ByteArrayOutputStream out, Totals totals, int width) {
-        List<Integer> rates = new ArrayList<>(totals.taxable.keySet());
-        Collections.sort(rates);
-        for (Integer rate : rates) {
-            if (rate > 0) {
-                write(out, "GST" + rate + "% Txbl:Rs" + DF.format(totals.taxable.get(rate)) + "\n");
-                write(out, "CGST:Rs" + DF.format(totals.cgst.get(rate)) + " SGST:Rs" + DF.format(totals.sgst.get(rate)) + "\n");
-            }
-        }
-        write(out, BOLD_ON);
-        write(out, formatTotal("Total GST:", "Rs " + DF.format(totals.gst), width));
-        write(out, BOLD_OFF);
     }
 
     private void writeAddress(ByteArrayOutputStream out, String address) {
@@ -437,100 +426,6 @@ public class PosPrinterService {
         }
         int pad = (width - text.length()) / 2;
         return " ".repeat(pad) + text + "\n";
-    }
-
-    private void writeLogo(ByteArrayOutputStream out, int width) {
-        try {
-            byte[] cmd = logoCommand(384);
-            if (cmd.length > 0) {
-                write(out, cmd);
-                write(out, "\n");
-            }
-        } catch (Exception ignored) {
-            // keep printing the receipt if the logo cannot be rasterized
-        }
-    }
-
-    private byte[] logoCommand(int maxDots) throws Exception {
-        InputStream in = PosPrinterService.class.getResourceAsStream("/print/thiyalogo.png");
-        if (in == null) {
-            return new byte[0];
-        }
-        BufferedImage src;
-        try (InputStream stream = in) {
-            src = ImageIO.read(stream);
-        }
-        if (src == null) {
-            return new byte[0];
-        }
-        BufferedImage cropped = cropWhitespace(src);
-        int canvasW = Math.max(8, (maxDots / 8) * 8);
-        int logoW = Math.max(8, ((int) (canvasW * 0.92) / 8) * 8);
-        int logoH = Math.max(1, Math.round(cropped.getHeight() * (logoW / (float) cropped.getWidth())));
-        logoH = Math.min(logoH, 255);
-        BufferedImage scaled = new BufferedImage(canvasW, logoH, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = scaled.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-        g.setColor(Color.WHITE);
-        g.fillRect(0, 0, canvasW, logoH);
-        g.drawImage(cropped, (canvasW - logoW) / 2, 0, logoW, logoH, null);
-        g.dispose();
-        return toGsV0(scaled);
-    }
-
-    private BufferedImage cropWhitespace(BufferedImage src) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        int minX = w;
-        int minY = h;
-        int maxX = 0;
-        int maxY = 0;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int rgb = src.getRGB(x, y);
-                int a = (rgb >>> 24) & 0xff;
-                int lum = (((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff)) / 3;
-                if (a > 20 && lum < 240) {
-                    if (x < minX) minX = x;
-                    if (y < minY) minY = y;
-                    if (x > maxX) maxX = x;
-                    if (y > maxY) maxY = y;
-                }
-            }
-        }
-        if (maxX <= minX || maxY <= minY) {
-            return src;
-        }
-        int pad = 4;
-        minX = Math.max(0, minX - pad);
-        minY = Math.max(0, minY - pad);
-        maxX = Math.min(w - 1, maxX + pad);
-        maxY = Math.min(h - 1, maxY + pad);
-        return src.getSubimage(minX, minY, maxX - minX + 1, maxY - minY + 1);
-    }
-
-    private byte[] toGsV0(BufferedImage img) {
-        int width = img.getWidth();
-        int height = img.getHeight();
-        int widthBytes = (width + 7) / 8;
-        byte[] data = new byte[widthBytes * height];
-        for (int y = 0; y < height; y++) {
-            for (int x = 0; x < width; x++) {
-                int rgb = img.getRGB(x, y);
-                int lum = (((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff)) / 3;
-                if (lum < 160) {
-                    data[y * widthBytes + (x / 8)] |= (byte) (0x80 >> (x % 8));
-                }
-            }
-        }
-        ByteArrayOutputStream cmd = new ByteArrayOutputStream(8 + data.length);
-        cmd.writeBytes(new byte[]{
-                0x1D, 0x76, 0x30, 0x00,
-                (byte) (widthBytes & 0xFF), (byte) ((widthBytes >> 8) & 0xFF),
-                (byte) (height & 0xFF), (byte) ((height >> 8) & 0xFF)
-        });
-        cmd.writeBytes(data);
-        return cmd.toByteArray();
     }
 
     private void write(ByteArrayOutputStream out, byte[] data) {

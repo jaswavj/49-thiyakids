@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { BillingApiService } from '../../api/billing/billing-api-service';
 import { A4Invoice } from './A4Invoice';
-import thiyaLogo from '../../assets/images/thiyalogo.png';
 import './PrintBill.css';
 
 const api = new BillingApiService();
@@ -52,35 +51,16 @@ const PrintBill: React.FC = () => {
     let amount = 0;
     let discount = 0;
     let qty = 0;
-    let taxable = 0;
-    let cgst = 0;
-    let sgst = 0;
-    let gst = 0;
-    const byRate: Record<number, { taxable: number; cgst: number; sgst: number }> = {};
     items.forEach((item) => {
-      const gstPer = Number(item.gst || 0);
-      const itemTotal = Number(item.total || 0);
-      const itemDisc = Number(item.discount || 0);
-      const itemQty = Number(item.qty || 0);
-      const taxAmt = itemTotal / (1 + gstPer / 100);
-      const gstAmt = itemTotal - taxAmt;
-      amount += itemTotal;
-      discount += itemDisc;
-      qty += itemQty;
-      taxable += taxAmt;
-      gst += gstAmt;
-      cgst += gstAmt / 2;
-      sgst += gstAmt / 2;
-      if (!byRate[gstPer]) byRate[gstPer] = { taxable: 0, cgst: 0, sgst: 0 };
-      byRate[gstPer].taxable += taxAmt;
-      byRate[gstPer].cgst += gstAmt / 2;
-      byRate[gstPer].sgst += gstAmt / 2;
+      amount += Number(item.total || 0);
+      discount += Number(item.discount || 0);
+      qty += Number(item.qty || 0);
     });
     const extra = Number(bill?.extraDiscount || 0);
     const exchPoint = Number(bill?.exchangePointUsed || 0);
     const loyaltyUsed = Number(bill?.loyaltyPointUsed || 0);
     return {
-      items, amount, discount, qty, taxable, cgst, sgst, gst, byRate,
+      items, amount, discount, qty,
       subTotal: amount + discount,
       finalPaid: amount - extra - exchPoint - loyaltyUsed,
       extra,
@@ -106,7 +86,6 @@ const PrintBill: React.FC = () => {
       ) : (
         <div className="th-wrap">
           <div className="th-center">
-            <img className="th-logo" src={thiyaLogo} alt="" />
             <div className="th-name">{bill.companyName}</div>
             <div className="th-small">{bill.companyAddress}</div>
             {hasVal(bill.companyGstin) && <div className="th-small">GSTIN: {bill.companyGstin}</div>}
@@ -163,21 +142,6 @@ const PrintBill: React.FC = () => {
             <>
               <div className="th-row"><span>Old Balance:</span><span>₹ {money(bill.oldBalance)}</span></div>
               <div className="th-row th-grand"><span>Final Balance:</span><span>₹ {money(bill.finalBalance)}</span></div>
-            </>
-          )}
-          {calc.gst > 0 && (
-            <>
-              <div className="th-solid" />
-              <div className="th-bold th-small">GST Summary:</div>
-              {Object.keys(calc.byRate).map(Number).filter((r) => r > 0).sort((a, b) => a - b).map((rate) => (
-                <div key={rate}>
-                  <div className="th-row th-small"><span>GST {rate}%:</span><span>Taxable: ₹{money(calc.byRate[rate].taxable)}</span></div>
-                  <div className="th-row th-small"><span style={{ marginLeft: 15 }}>CGST:</span><span>₹{money(calc.byRate[rate].cgst)}</span></div>
-                  <div className="th-row th-small"><span style={{ marginLeft: 15 }}>SGST:</span><span>₹{money(calc.byRate[rate].sgst)}</span></div>
-                </div>
-              ))}
-              <div className="th-dash" />
-              <div className="th-row th-small th-bold"><span>Total GST:</span><span>₹ {money(calc.gst)}</span></div>
             </>
           )}
           <div className="th-center" style={{ marginTop: 10 }}>
